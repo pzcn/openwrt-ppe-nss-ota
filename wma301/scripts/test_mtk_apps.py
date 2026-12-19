@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail early if the vendor application profile loses its safeguards."""
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import subprocess
 import json
 
@@ -58,6 +59,34 @@ for marker in ("229 230", "237 243 245", "smp_affinity", "smp_affinity_list", "-
 smp_init_text = smp_init.read_text()
 assert "/sbin/smp.sh" in smp_init_text
 assert 'procd_add_reload_trigger "wireless"' in smp_init_text
+
+# Exercise the actual helper shared by service start, reload and hotplug.
+# A disabled queue must stay disabled, and enabled masks belong to netifd.
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    helper = root / "smp.sh"
+    helper.write_text(smp_sh_text.replace("/proc/", f"{root}/proc/").replace("/sys/", f"{root}/sys/"))
+    irqs = {229: "1", 230: "1", 237: "2", 243: "2", 245: "2"}
+    for hw in irqs:
+        (root / f"proc/irq/{hw + 43}").mkdir(parents=True)
+    (root / "proc/interrupts").write_text(" CPU0 CPU1\n" + "".join(
+        f"{hw + 43}: 4 7 GICv3 {hw} Level mtk\n" for hw in irqs))
+    queues = [root / f"sys/class/net/{dev}/queues/rx-0/rps_cpus"
+              for dev in ("eth0", "ra0", "rax0", "apcli0", "apclix0")]
+    for queue in queues:
+        queue.parent.mkdir(parents=True)
+    for args, mask in (([], "0"), (["--apply"], "1"), (["--apply"], "3"), (["--check"], "0")):
+        for queue in queues:
+            queue.write_text(mask + "\n")
+        for hw in irqs:
+            (root / f"proc/irq/{hw + 43}/smp_affinity").write_text("3\n")
+        result = subprocess.check_output(["sh", helper, *args], text=True)
+        assert all(q.read_text().strip() == mask for q in queues), "mtk-smp overwrote packet steering"
+        for hw, target in irqs.items():
+            expected = "3" if args == ["--check"] else target
+            assert (root / f"proc/irq/{hw + 43}/smp_affinity").read_text().strip() == expected
+        if args == ["--check"]:
+            assert all(str(q) in result for q in queues)
 
 # WMA301 LED schedule, WPS physical button & mt_wifi 11k/v/r + SCS + GreenAP checks
 mtk_files = HERE / "files"

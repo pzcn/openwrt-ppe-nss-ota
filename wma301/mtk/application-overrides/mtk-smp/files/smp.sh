@@ -1,5 +1,5 @@
 #!/bin/sh
-# WMA301 Linux 6.18 MT7981 IRQ/RPS affinity setup (dynamic GICv3 hwirq lookup).
+# WMA301 MT7981 IRQ affinity. Only netifd's packet_steering service owns RPS.
 check_inventory() {
     echo "=== CPU and network IRQ inventory ==="
     awk 'NR == 1 || (tolower($0) ~ /mtk|mediatek|ethernet|eth[0-9]|wifi|wbsys|warp|wed|qdma|pdma|hnat|0000:00:00\.0|ccif_wo_isr/)' /proc/interrupts
@@ -24,14 +24,6 @@ set_gicv3_affinity() {
     echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
 }
 
-set_rps() {
-    dev="$1"
-    mask="$2"
-    queue="/sys/class/net/$dev/queues/rx-0/rps_cpus"
-    [ -w "$queue" ] || return 0
-    echo "$mask" > "$queue" 2>/dev/null || true
-}
-
 apply_affinity() {
     # Ethernet FE TX/RX on CPU0
     for hw in 229 230; do
@@ -40,10 +32,6 @@ apply_affinity() {
     # WED/Wi-Fi (237), WO CCIF (243), non-WED Wi-Fi fallback (245) on CPU1
     for hw in 237 243 245; do
         set_gicv3_affinity "$hw" 2
-    done
-    set_rps eth0 2
-    for dev in ra0 rax0 apcli0 apclix0; do
-        set_rps "$dev" 3
     done
 }
 

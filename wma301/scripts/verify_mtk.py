@@ -54,6 +54,7 @@ def mt7981_binding(image: Path) -> None:
 
 
 TEMPINFO = "sbin/tempinfo"
+VENDOR_SCRIPTS = ("lib/wifi/mtwifi.uc", "sbin/smp.sh")
 OTA_RELEASE = "etc/immortal-ppe-ota-release"
 OTA_MENU = "usr/share/luci/menu.d/zzzz-ota-flash-cache.json"
 OTA_PAYLOAD = (
@@ -89,7 +90,7 @@ def verify_rootfs(image: Path, tool: Path, overlay: Path, revision: str) -> None
         rootfs.write_bytes(extract(buf, size, nodes, "rootfs-1"))
         menu = json.loads((overlay / OTA_MENU).read_text())
         flash = "www/luci-static/resources/view/" + menu["admin/system/flash"]["action"]["path"] + ".js"
-        for name in (*OTA_PAYLOAD, *HNAT_PAYLOAD, flash, TEMPINFO, "lib/upgrade/platform.sh",
+        for name in (*OTA_PAYLOAD, *HNAT_PAYLOAD, flash, TEMPINFO, *VENDOR_SCRIPTS, "lib/upgrade/platform.sh",
                      "etc/sysctl.d/12-wma301-mtk-bridge-nf.conf",
                      "etc/uci-defaults/98-wma301-mtk-firewall"):
             actual = subprocess.check_output([str(tool), "-cat", str(rootfs), name])
@@ -106,7 +107,9 @@ def verify_rootfs(image: Path, tool: Path, overlay: Path, revision: str) -> None
                 "system revision does not match the verified upstream version")
 
         detailed = subprocess.check_output([str(tool), "-ll", str(rootfs)], text=True)
-        for name in (TEMPINFO, HNAT_RPC, "etc/init.d/ppe-update", "etc/uci-defaults/98-wma301-mtk-firewall", "etc/hotplug.d/net/99-mtk-smp"):
+        for name in (TEMPINFO, *VENDOR_SCRIPTS, HNAT_RPC, "etc/init.d/ppe-update",
+                     "etc/init.d/packet_steering", "usr/libexec/network/packet-steering.uc",
+                     "etc/uci-defaults/98-wma301-mtk-firewall", "etc/hotplug.d/net/99-mtk-smp"):
             require(any(line.startswith("-rwxr-xr-x ") and line.endswith(f" squashfs-root/{name}")
                         for line in detailed.splitlines()), f"{name} is not executable")
         inventory = subprocess.check_output([str(tool), "-ls", str(rootfs)], text=True)
@@ -114,7 +117,7 @@ def verify_rootfs(image: Path, tool: Path, overlay: Path, revision: str) -> None
                  if line.startswith("squashfs-root/")}
         require("usr/sbin/iwpriv" in paths, "WEXT tool missing from FIT")
         required_apps = {
-            "etc/init.d/turboacc", "sbin/smp.sh",
+            "etc/init.d/turboacc", "etc/rc.d/S25packet_steering",
             "www/luci-static/resources/view/turboacc.js",
         }
         require(required_apps <= paths, f"missing vendor app payload: {sorted(required_apps - paths)}")
@@ -144,9 +147,15 @@ def verify_recovery_rootfs(image: Path, tool: Path, overlay: Path) -> None:
     paths = {line.removeprefix("./") for line in inventory.decode().splitlines()}
     require({TEMPINFO, OTA_RELEASE, "usr/sbin/iwpriv"} <= paths,
             "recovery is missing the vendor temperature or OTA identity")
-    tempinfo = subprocess.check_output(
-        [str(tool), "-i", "--quiet", "--to-stdout", TEMPINFO, f"./{TEMPINFO}"], input=archive)
-    require(tempinfo == (overlay / TEMPINFO).read_bytes(), "wrong recovery temperature script")
+    for name in VENDOR_SCRIPTS:
+        listing = subprocess.check_output(
+            [str(tool), "-itv", "--quiet", name, f"./{name}"], input=archive)
+        require(len(listing.splitlines()) == 1 and listing.startswith(b"-rwxr-xr-x "),
+                f"recovery {name} missing or not executable")
+    for name in (TEMPINFO, *VENDOR_SCRIPTS):
+        actual = subprocess.check_output(
+            [str(tool), "-i", "--quiet", "--to-stdout", name, f"./{name}"], input=archive)
+        require(actual == (overlay / name).read_bytes(), f"wrong recovery payload for {name}")
 
 
 def read_manifest(manifest: Path) -> dict[str, str]:

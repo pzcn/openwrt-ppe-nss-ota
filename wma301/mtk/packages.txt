@@ -12,5 +12,5 @@ mtk-smp
 -sqm-scripts
 -luci-i18n-sqm-zh-cn
 # MT7981B runs at a fixed 1.3 GHz clock without a cpufreq OPP table.
-# mtk-smp manages MT7981 GICv3 IRQ/RPS affinity directly (no irqbalance).
+# mtk-smp pins MT7981 GICv3 IRQs. The system packet_steering service owns RPS.
 # No bandwidth shaping: exclude luci-app-eqos-mtk, tc-full, and mtkhqos_util.

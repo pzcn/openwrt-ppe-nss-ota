@@ -66,7 +66,9 @@ python3 ota/wma301/scripts/mtk_ram_stages.py --upstream immortalwrt --output wma
 
 本分支追加 `mtk/packages.txt`，只覆盖闭源固件的软件包选择。TurboACC MTK 提供 HNAT 启停、绑定阈值、conntrack 计数同步（默认启用 `fastpath_mh_update_nfct=1`，兼顾 HNAT 与 `nlbwmon` 统计）和 TCP 拥塞控制（维持默认 `cubic`）；原先独立 HNAT/WARP 页面合并至网络 → TurboACC，继续使用已测试的只读 RPC。原生防火墙流分载选项不再显示。闭源固件不做限速，SQM 及其 LuCI/中文包、`luci-app-eqos-mtk`、`tc-full` 与 `mtkhqos_util` 均不打入镜像，旧 SQM UCI 配置保留但禁用；其他设备和开源 WMA301 的公共清单不改。
 
-MTK SMP 已在 WMA301 Linux 6.18 实机验证后启用动态 GICv3 中断与 RPS 绑核：`/sbin/smp.sh` 按 `GICv3` 硬件中断号动态定位并固定 `229 230`（以太网 TX/RX）至 `CPU0`、`237 243 245`（WED/Wi-Fi、WO CCIF 与非 WED 回退）至 `CPU1`，同时设置 `eth0` RPS 为 `2`、`ra0`/`rax0`/`apcli0`/`apclix0` RPS 为 `3`；并随 `wireless` 重载触发更新，移除不再需要的 `irqbalance`（保留 `/sbin/smp.sh --check` 只读查看）。
+MTK SMP 只负责 GICv3 中断绑核。`/sbin/smp.sh` 按硬件中断号动态定位，将 `229 230`（以太网 TX/RX）固定至 `CPU0`，将 `237 243 245`（WED/Wi-Fi、WO CCIF 与非 WED 回退）固定至 `CPU1`。系统的 `packet_steering` 服务按 LuCI 数据包引导设置管理 RPS。启动、无线重载和网卡热插拔时，MTK SMP 均保留现有 RPS 掩码。可用 `/sbin/smp.sh --check` 只读查看中断和队列状态。
+
+首次启动时 `wifi config` 直接执行 `/lib/wifi/mtwifi.uc` 生成无线设备配置。打包时确保该脚本可执行，并用仓库中的 `smp.sh` 覆盖旧 Builder 内置的版本。升级和恢复镜像均校验两个脚本的内容及权限。
 
 新的应用需全源码 Builder 构建；旧 standalone Builder 不含新 APK，不能直接重打包。push 只生成 Actions Artifact，禁止自动发布 OTA。
 
